@@ -57,6 +57,8 @@ export function useCapture() {
   const resolver = useRef<((r: CaptureResult) => void) | null>(null)
 
   const cleanup = useCallback(() => {
+    stopMicWatch.current?.()
+    stopMicWatch.current = null
     streams.current.forEach((s) => s.getTracks().forEach((t) => t.stop()))
     streams.current = []
     if (timer.current) clearInterval(timer.current)
@@ -64,6 +66,10 @@ export function useCapture() {
   }, [])
 
   const finalizedRef = useRef(false)
+
+  // Set to the microphone's name when it stops delivering sound mid-recording.
+  const [micProblem, setMicProblem] = useState<string | null>(null)
+  const stopMicWatch = useRef<(() => void) | null>(null)
 
   const finalize = useCallback(async () => {
     const mime = pickMime()
@@ -176,6 +182,8 @@ export function useCapture() {
           startedAt.current = Date.now()
           sRec.start(1000)
           setStatus('recording')
+          setMicProblem(null)
+          if (micTrack) stopMicWatch.current = watchMic(micTrack, setMicProblem)
           timer.current = setInterval(
             () => setElapsed((Date.now() - startedAt.current) / 1000),
             200
@@ -200,7 +208,55 @@ export function useCapture() {
     maybeFinalize()
   }, [maybeFinalize])
 
-  return { status, countdown, elapsed, start, stop }
+  return { status, countdown, elapsed, start, stop, micProblem }
+}
+
+/** Seconds of perfect silence before warning. A real microphone in a quiet
+ * room still picks up faint noise; exact zeros mean no sound is arriving at
+ * all (a disconnected iPhone or Bluetooth mic, or access revoked). */
+const MIC_SILENT_SECONDS = 4
+
+/**
+ * Watch the microphone while recording and report, once, if it goes dead:
+ * it sends nothing but exact silence, or the device disappears. Without this
+ * a dead mic is only discovered after the recording is over.
+ */
+function watchMic(track: MediaStreamTrack, report: (micName: string) => void): () => void {
+  const name = track.label || 'The microphone'
+  let reported = false
+  const flag = (): void => {
+    if (reported) return
+    reported = true
+    report(name)
+    try {
+      new Notification('Your recording has no sound', {
+        body: `${name} isn't sending any audio. Check the microphone, or stop and pick another one.`
+      })
+    } catch {
+      // notifications unavailable: the in-app warning still shows
+    }
+  }
+
+  track.addEventListener('ended', flag)
+  const ctx = new AudioContext()
+  const source = ctx.createMediaStreamSource(new MediaStream([track]))
+  const analyser = ctx.createAnalyser()
+  analyser.fftSize = 2048
+  source.connect(analyser) // analysed only, never played
+  const buf = new Float32Array(analyser.fftSize)
+  let silentSince = performance.now()
+  const timer = setInterval(() => {
+    analyser.getFloatTimeDomainData(buf)
+    if (buf.some((v) => v !== 0)) silentSince = performance.now()
+    else if (performance.now() - silentSince > MIC_SILENT_SECONDS * 1000) flag()
+  }, 250)
+
+  return () => {
+    clearInterval(timer)
+    track.removeEventListener('ended', flag)
+    source.disconnect()
+    void ctx.close()
+  }
 }
 
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))

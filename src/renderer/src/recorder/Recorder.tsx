@@ -62,7 +62,7 @@ async function openPast(
 
 export default function Recorder(): JSX.Element {
   const openEditor = useApp((s) => s.openEditor)
-  const { status, countdown, elapsed, start, stop } = useCapture()
+  const { status, countdown, elapsed, start, stop, micProblem } = useCapture()
 
   const [sources, setSources] = useState<CaptureSource[]>([])
   const [sourceId, setSourceId] = useState<string>('')
@@ -294,6 +294,12 @@ export default function Recorder(): JSX.Element {
                   <Button size="lg" variant="danger" onClick={stop} className="min-w-[160px]">
                     Stop
                   </Button>
+                  {micProblem && (
+                    <p className="text-[13px] text-amber-200 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2 max-w-[360px]">
+                      No sound is being recorded: {micProblem} isn't sending any audio.
+                      Stop and choose another microphone.
+                    </p>
+                  )}
                 </>
               )}
             </div>
